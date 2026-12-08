@@ -24,4 +24,4 @@ Os resultados são baseados em evidências de bytecode e devem ser validados ant
 
 Os nomes de referência do Minecraft vêm de [mappings-extracted](https://github.com/BigBroadBean/mappings-extracted/tree/main/1.8.9).
 
-**Projeto: Velobounce**
+**Velobounce.**
