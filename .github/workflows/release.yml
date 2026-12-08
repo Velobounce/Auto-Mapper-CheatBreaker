@@ -1,4 +1,4 @@
-name: Publicar release
+name: Atualizar release
 
 on:
   push:
@@ -22,4 +22,3 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: >-
           gh release upload v1.0.0 release/MapperCB-v1.0.0.zip --clobber
-

@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 import identificar
 
 def show_banner():
-    title = 'MapperCB  |  Criado por Velobounce'
+    title = 'MapperCB  |  Velobounce'
     if sys.stdout.isatty():
         for frame in ('[=   ]','[==  ]','[=== ]','[====]'):
             print('\r'+title+'  '+frame, end='', flush=True)
@@ -279,4 +279,3 @@ def main():
 if __name__=='__main__':
     try: sys.exit(main())
     except (OSError,ValueError,KeyError,zipfile.BadZipFile) as e: print('Erro:',e,file=sys.stderr);sys.exit(1)
-
