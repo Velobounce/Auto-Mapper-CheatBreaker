@@ -1,4 +1,5 @@
 """Conservative class/method correspondence using public vanilla mappings."""
+__author__ = "Velobounce"
 import collections, csv, pathlib, re
 
 def load_reference(root):

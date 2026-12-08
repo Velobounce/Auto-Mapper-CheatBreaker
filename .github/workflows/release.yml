@@ -1,0 +1,27 @@
+name: Publicar release
+
+on:
+  push:
+    branches: [main]
+    paths: [".github/workflows/release.yml"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validar testes
+        run: python3 -m unittest discover -s tests -v
+      - name: Criar pacote portátil do Windows
+        run: python3 tools/build_release.py
+      - name: Publicar pacote
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh release create v1.0.0 release/MapperCB-v1.0.0.zip
+          --title "MapperCB v1.0.0"
+          --notes "Pacote portátil para Windows x64. Extraia e execute Mapper.cmd. Projeto de Velobounce."
+          --target "$GITHUB_SHA"

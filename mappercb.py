@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Local class-file inventory and conservative reference-based mapping."""
 from __future__ import annotations
+__author__ = "Velobounce"
 import argparse, collections, hashlib, json, os, pathlib, re, struct, sys, zipfile
 from datetime import datetime, timezone
 import identificar
