@@ -78,3 +78,4 @@ def identify(vanilla,target,names,method_names):
             'method_count':sum(len(c['methods']) for c in result),
             'methodology':'Ao menos 3 impressões normalizadas únicas, melhor candidato recíproco e vantagem mínima de 2x; métodos exigem impressão única em ambas as classes.'}
 
+

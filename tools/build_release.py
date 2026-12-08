@@ -8,7 +8,7 @@ import zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 PYTHON_URL = 'https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip'
-FILES = ('Mapper.cmd', 'mappercb.py', 'identificar.py',
+FILES = ('mappercb.py', 'identificar.py',
          'referencias/minecraft-1.8.9/classes.csv',
          'referencias/minecraft-1.8.9/methods.csv')
 
@@ -26,6 +26,10 @@ def main():
         raise ValueError('Arquivo Python portátil excede o tamanho esperado')
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(io.BytesIO(data)) as runtime, zipfile.ZipFile(args.output, 'w', zipfile.ZIP_DEFLATED) as package:
+        launcher = ROOT/'Mapper.cmd'
+        if not launcher.is_file():
+            launcher = ROOT/'Executar-MapperCB.cmd'
+        package.write(launcher, 'Mapper.cmd')
         for file in FILES:
             package.write(ROOT/file, file)
         for member in runtime.infolist():
@@ -41,3 +45,4 @@ def main():
 
 if __name__ == '__main__':
     main()
+

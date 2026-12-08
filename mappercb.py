@@ -2,9 +2,19 @@
 """Local class-file inventory and conservative reference-based mapping."""
 from __future__ import annotations
 __author__ = "Velobounce"
-import argparse, collections, hashlib, json, os, pathlib, re, struct, sys, zipfile
+import argparse, collections, hashlib, json, os, pathlib, re, struct, sys, time, zipfile
 from datetime import datetime, timezone
 import identificar
+
+def show_banner():
+    title = 'MapperCB  |  Criado por Velobounce'
+    if sys.stdout.isatty():
+        for frame in ('[=   ]','[==  ]','[=== ]','[====]'):
+            print('\r'+title+'  '+frame, end='', flush=True)
+            time.sleep(0.12)
+        print('\r'+title+'  [ OK ]')
+    else:
+        print(title)
 
 class Reader:
     def __init__(self, data): self.data, self.pos = data, 0
@@ -184,6 +194,7 @@ def compare(ref,target):
     return out
 
 def main():
+    show_banner()
     p=argparse.ArgumentParser(description='MapperCB: inventário local e comparação conservadora de classes Java.')
     p.add_argument('--input',type=pathlib.Path,help='JAR ou .patch do CB; detectado automaticamente se omitido')
     p.add_argument('--reference',type=pathlib.Path,help='JAR ou .patch anterior para comparar')
@@ -268,3 +279,4 @@ def main():
 if __name__=='__main__':
     try: sys.exit(main())
     except (OSError,ValueError,KeyError,zipfile.BadZipFile) as e: print('Erro:',e,file=sys.stderr);sys.exit(1)
+

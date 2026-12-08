@@ -40,3 +40,4 @@ class IdentificationTest(unittest.TestCase):
         self.assertNotEqual(mappercb.instruction_fingerprint(a,cp1),mappercb.instruction_fingerprint(b,cp2))
 
 if __name__=='__main__':unittest.main()
+

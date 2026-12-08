@@ -21,7 +21,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: >-
-          gh release create v1.0.0 release/MapperCB-v1.0.0.zip
-          --title "MapperCB v1.0.0"
-          --notes "Pacote portátil para Windows x64. Extraia e execute Mapper.cmd. Projeto de Velobounce."
-          --target "$GITHUB_SHA"
+          gh release upload v1.0.0 release/MapperCB-v1.0.0.zip --clobber
+
