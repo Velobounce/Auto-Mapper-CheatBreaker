@@ -28,7 +28,7 @@ class Reader:
 def shape(desc):
     return re.sub(r'L([^;]+);', lambda m: 'L'+(m.group(1) if m.group(1).startswith(('java/','javax/','org/','io/','com/')) else '?')+';', desc)
 
-def instruction_fingerprint(code,cp):
+def instruction_fingerprint(code,cp, *, simplify=False):
     """Normalize constant-pool indices and branch offsets, preserving JVM opcodes."""
     def cp_description(idx):
         if idx<=0 or idx>=len(cp) or cp[idx] is None:return 'invalid'
@@ -82,6 +82,19 @@ def instruction_fingerprint(code,cp):
             if pos>len(code) or pos<=start:return None
             tokens.append(token)
     except (IndexError,TypeError,struct.error):return None
+    if simplify:
+        # Allatori can insert category-1 value, dup, pop2: the sequence has
+        # no net stack effect. This is a matching hint, not a bytecode rewrite;
+        # branch targets and exception tables are not modelled here.
+        removable={1,2,3,4,5,6,7,8,16,17,21,23,25,*range(26,30),*range(34,38),*range(42,46)}
+        cleaned=[]; i=0
+        while i<len(tokens):
+            opcode=int(tokens[i].split(':',1)[0])
+            if opcode in removable and tokens[i+1:i+3]==['89','88']:
+                i+=3
+            else:
+                cleaned.append(tokens[i]); i+=1
+        tokens=cleaned
     return hashlib.sha256('|'.join(tokens).encode('utf-8','surrogatepass')).hexdigest() if len(tokens)>=8 else None
 
 def parse(data):
@@ -116,7 +129,8 @@ def parse(data):
                     cr=Reader(value); cr.take(4); code=cr.take(cr.u4())
             result.append({'name':n,'descriptor':desc,'access':flags, 'code_length':len(code) if code is not None else None,
                            'code_sha256':hashlib.sha256(code).hexdigest() if code is not None else None,
-                           'normalized_sha256':instruction_fingerprint(code,cp) if code is not None else None})
+                           'normalized_sha256':instruction_fingerprint(code,cp) if code is not None else None,
+                           'flow_hint_sha256':instruction_fingerprint(code,cp,simplify=True) if code is not None else None})
         return result
     fields=members(False); methods=members(True)
     for _ in range(r.u2()): r.u2(); r.take(r.u4())
@@ -225,6 +239,14 @@ def main():
         else: old,_=scan(reference)
         report['reference']=str(reference.resolve())
         report['comparison']=compare(old,classes)
+        # Carry only earlier bytecode-backed names; structural leads never become
+        # confirmed mappings merely because they persisted across versions.
+        if reference.suffix.lower()=='.json' and previous.get('identification'):
+            old_named=previous['identification'].get('classes',[])
+            prior_names={c['target_class']:c['named'] for c in old_named}
+            prior_methods={(c['target_class'],m['target'],m['target_descriptor']):m['named']
+                           for c in old_named for m in c.get('methods',[])}
+            if prior_names:report['previous_identification']=identificar.identify(old,classes,prior_names,prior_methods)
     if args.snapshot:
         args.snapshot.parent.mkdir(parents=True,exist_ok=True);args.snapshot.write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
     listing=args.output or pathlib.Path(__file__).resolve().parent/'relatorios'/('mappercb-'+datetime.now().strftime('%Y%m%d-%H%M%S')+'.txt')
@@ -232,6 +254,7 @@ def main():
     listing.parent.mkdir(parents=True,exist_ok=True)
     if 'identification' in report:
         print('Mappings identificados:',len(report['identification']['classes']),'classes,',report['identification']['method_count'],'métodos')
+        print('Candidatos para revisão:',len(report['identification'].get('structure_candidates',[])),'por estrutura,',len(report['identification'].get('flow_candidates',[])),'por fluxo')
     else: print('Identificação indisponível:',report['identification_error'])
     with listing.open('w',encoding='utf-8',newline='\n') as f:
         f.write('MapperCB — inventário completo de símbolos no arquivo analisado\n')
@@ -242,6 +265,20 @@ def main():
             for identified in report['identification']['classes']:
                 f.write(identified['named']+' -> '+identified['target_class']+' (métodos únicos em comum: '+str(identified['matching_unique_methods'])+')\n')
                 for method in identified['methods']:f.write('  '+method['named']+' -> '+method['target']+' '+method['target_descriptor']+'\n')
+            f.write('\nCANDIDATOS POR FLUXO NORMALIZADO — EXIGEM REVISÃO\n')
+            for candidate in report['identification'].get('flow_candidates',[]):
+                f.write(candidate['named']+' -> '+candidate['target_class']+' [pistas: '+str(candidate['matching_unique_methods'])+']\n')
+                for method in candidate['methods']:f.write('  '+method['named']+' -> '+method['target']+' '+method['target_descriptor']+' [revisão]\n')
+            f.write('\nCANDIDATOS POR ESTRUTURA — EXIGEM REVISÃO, NÃO SÃO MAPPINGS CONFIRMADOS\n')
+            for candidate in report['identification'].get('structure_candidates',[]):
+                f.write(candidate['named']+' -> '+candidate['target_class']+' [membros: '+str(candidate['members'])+']\n')
+                for method in candidate['methods']:f.write('  '+method['named']+' -> '+method['target']+' '+method['target_descriptor']+' [revisão]\n')
+            f.write('\n')
+        if 'previous_identification' in report:
+            f.write('MAPPINGS DA VERSÃO ANTERIOR COM EVIDÊNCIA FORTE\n')
+            for item in report['previous_identification']['classes']:
+                f.write(item['named']+' -> '+item['target_class']+' [métodos únicos: '+str(item['matching_unique_methods'])+']\n')
+                for method in item['methods']:f.write('  '+method['named']+' -> '+method['target']+' '+method['target_descriptor']+'\n')
             f.write('\n')
         f.write('PISTAS PARA NOMES DE JOGADORES E TIMES — NÃO SÃO MAPPINGS CONFIRMADOS\n')
         for candidate in report['semantic_candidates']['player_names_and_teams']:
@@ -268,7 +305,7 @@ def main():
     if not errors:
         state.parent.mkdir(parents=True,exist_ok=True)
         temporary=state.with_suffix('.tmp')
-        temporary.write_text(json.dumps({'format':'mappercb-snapshot-1','input':str(path.resolve()),'input_sha256':report['input_sha256'],'classes':report['classes']},ensure_ascii=False),encoding='utf-8')
+        temporary.write_text(json.dumps({'format':'mappercb-snapshot-1','input':str(path.resolve()),'input_sha256':report['input_sha256'],'classes':report['classes'],'identification':identificar.merge_snapshot_identifications(report.get('identification'),report.get('previous_identification'))},ensure_ascii=False),encoding='utf-8')
         temporary.replace(state)
     print(f'Arquivo: {path}\nClasses: {len(classes)}\nErros: {len(errors)}\nRelatório: {listing.resolve()}')
     if reference:

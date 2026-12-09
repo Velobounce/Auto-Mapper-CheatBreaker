@@ -15,7 +15,7 @@ FILES = ('mappercb.py', 'identificar.py',
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--python-zip', type=pathlib.Path, help='arquivo Python portátil já baixado')
-    parser.add_argument('--output', type=pathlib.Path, default=ROOT/'release'/'MapperCB-v1.0.0.zip')
+    parser.add_argument('--output', type=pathlib.Path, default=ROOT/'release'/'MapperCB-v1.1.0.zip')
     args = parser.parse_args()
     if args.python_zip:
         data = args.python_zip.read_bytes()
@@ -45,4 +45,3 @@ def main():
 
 if __name__ == '__main__':
     main()
-

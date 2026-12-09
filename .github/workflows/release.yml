@@ -1,4 +1,4 @@
-name: Atualizar release
+name: Publicar MapperCB
 
 on:
   push:
@@ -17,8 +17,10 @@ jobs:
         run: python3 -m unittest discover -s tests -v
       - name: Criar pacote portátil do Windows
         run: python3 tools/build_release.py
-      - name: Publicar pacote
+      - name: Publicar versão
         env:
           GH_TOKEN: ${{ github.token }}
         run: >-
-          gh release upload v1.0.0 release/MapperCB-v1.0.0.zip --clobber
+          gh release create v1.1.0 release/MapperCB-v1.1.0.zip
+          --target "$GITHUB_SHA" --title "Auto Mapper 1.1.0"
+          --notes "Comparação estrutural e identificação de candidatos entre versões. Extraia o ZIP e execute Mapper.cmd."

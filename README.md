@@ -25,3 +25,7 @@ Os resultados são baseados em evidências de bytecode e devem ser validados ant
 Os nomes de referência do Minecraft vêm de [mappings-extracted](https://github.com/BigBroadBean/mappings-extracted/tree/main/1.8.9).
 
 **Velobounce.**
+
+O relatório separa identificações com evidência forte de candidatos por estrutura ou fluxo que precisam de revisão. A comparação estrutural usa descritores e membros; semelhança não comprova identidade. A normalização de fluxo reconhece algumas sequências sem efeito inspiradas no OpenAllatori, mas não confirma que o CheatBreaker use esse ofuscador.
+
+Ao executar novamente, o MapperCB compara o arquivo atual com o retrato salvo em `estado` e tenta transportar nomes com evidência forte quando os identificadores mudam. Para a primeira comparação, é necessário executar antes da atualização; resultados ambíguos não são promovidos. Mudanças no comportamento ou na estrutura podem impedir a identificação automática.
