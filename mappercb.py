@@ -28,7 +28,7 @@ class Reader:
 def shape(desc):
     return re.sub(r'L([^;]+);', lambda m: 'L'+(m.group(1) if m.group(1).startswith(('java/','javax/','org/','io/','com/')) else '?')+';', desc)
 
-def instruction_fingerprint(code,cp, *, simplify=False):
+def instruction_fingerprint(code,cp, *, simplify=False, evidence=None):
     """Normalize constant-pool indices and branch offsets, preserving JVM opcodes."""
     def cp_description(idx):
         if idx<=0 or idx>=len(cp) or cp[idx] is None:return 'invalid'
@@ -50,6 +50,8 @@ def instruction_fingerprint(code,cp, *, simplify=False):
     try:
         while pos<len(code):
             start=pos;op=code[pos];pos+=1;token=str(op)
+            record={'op':op}
+            if 2 <= op <= 8: record['value']=op-3
             if op in (170,171):
                 pos += (-pos)%4
                 if pos+8>len(code):return None
@@ -72,16 +74,28 @@ def instruction_fingerprint(code,cp, *, simplify=False):
                 if pos+length>len(code):return None
                 idx=code[pos] if length==1 else struct.unpack_from('>H',code,pos)[0];pos+=length
                 token+=':'+cp_description(idx)
+                if evidence is not None and op in (178,179,180,181) and 0<idx<len(cp):
+                    ref=cp[idx]
+                    if ref and ref[0]==9:
+                        owner=cp[ref[1]];nt=cp[ref[2]]
+                        if owner and nt and owner[0]==7 and nt[0]==12:
+                            record.update(owner=cp[owner[1]][1],field=cp[nt[1]][1],descriptor=cp[nt[2]][1])
                 if op in (185,186):pos+=2
                 elif op==197:token+=':'+str(code[pos]);pos+=1
             elif op in (16,21,22,23,24,25,54,55,56,57,58,169,188):
+                if op==16: record['value']=int.from_bytes(code[pos:pos+1], 'big', signed=True)
                 token+=':'+str(code[pos]);pos+=1
-            elif op in (17,132):token+=':'+code[pos:pos+2].hex();pos+=2
+            elif op in (17,132):
+                if op==17: record['value']=int.from_bytes(code[pos:pos+2], 'big', signed=True)
+                token+=':'+code[pos:pos+2].hex();pos+=2
             elif op in (*range(153,169),198,199):pos+=2
             elif op in (200,201):pos+=4
             if pos>len(code) or pos<=start:return None
             tokens.append(token)
-    except (IndexError,TypeError,struct.error):return None
+            if evidence is not None: evidence.append(record)
+    except (IndexError,TypeError,struct.error):
+        if evidence is not None: evidence.clear()
+        return None
     if simplify:
         # Allatori can insert category-1 value, dup, pop2: the sequence has
         # no net stack effect. This is a matching hint, not a bytecode rewrite;
@@ -97,7 +111,7 @@ def instruction_fingerprint(code,cp, *, simplify=False):
         tokens=cleaned
     return hashlib.sha256('|'.join(tokens).encode('utf-8','surrogatepass')).hexdigest() if len(tokens)>=8 else None
 
-def parse(data):
+def parse(data, *, capture_evidence=False):
     r=Reader(data)
     if r.u4()!=0xcafebabe: raise ValueError('assinatura de classe inválida')
     r.take(4); count=r.u2(); cp=[None]*count; i=1
@@ -127,10 +141,15 @@ def parse(data):
                 attr=text(r.u2()); length=r.u4(); value=r.take(length)
                 if method and attr=='Code':
                     cr=Reader(value); cr.take(4); code=cr.take(cr.u4())
-            result.append({'name':n,'descriptor':desc,'access':flags, 'code_length':len(code) if code is not None else None,
+            member={'name':n,'descriptor':desc,'access':flags, 'code_length':len(code) if code is not None else None,
                            'code_sha256':hashlib.sha256(code).hexdigest() if code is not None else None,
                            'normalized_sha256':instruction_fingerprint(code,cp) if code is not None else None,
-                           'flow_hint_sha256':instruction_fingerprint(code,cp,simplify=True) if code is not None else None})
+                           'flow_hint_sha256':instruction_fingerprint(code,cp,simplify=True) if code is not None else None}
+            if method and capture_evidence and code is not None:
+                evidence=[]
+                instruction_fingerprint(code,cp,evidence=evidence)
+                member['instructions']=evidence
+            result.append(member)
         return result
     fields=members(False); methods=members(True)
     for _ in range(r.u2()): r.u2(); r.take(r.u4())
@@ -214,6 +233,8 @@ def main():
     p.add_argument('--reference',type=pathlib.Path,help='JAR ou .patch anterior para comparar')
     p.add_argument('--output',type=pathlib.Path,help='caminho do relatório TXT')
     p.add_argument('--snapshot',type=pathlib.Path,help='salva inventário como referência JSON')
+    p.add_argument('--fields-tiny',type=pathlib.Path,help='esquema Tiny v2 opcional para campos do Boull (por padrão, usa descritores internos)')
+    p.add_argument('--no-state-update',action='store_true',help='não alterar o snapshot padrão')
     p.add_argument('--vanilla',type=pathlib.Path,default=pathlib.Path(os.environ.get('APPDATA',''))/'.minecraft'/'versions'/'1.8.9'/'1.8.9.jar',help='Minecraft 1.8.9 original')
     args=p.parse_args(); path=args.input or discover()
     classes,errors=scan(path)
@@ -231,7 +252,31 @@ def main():
         report['identification']['reference_sha256']=hashlib.sha256(args.vanilla.read_bytes()).hexdigest()
     else:
         report['identification_error']='Minecraft 1.8.9 original ou arquivos públicos de referência ausentes; use --vanilla.'
-    state=pathlib.Path(__file__).resolve().parent/'estado'/'ultima-versao.json'
+    if 'identification' in report:
+        requested = [
+            ('net/minecraft/client/Minecraft', 'theMinecraft', True),
+            ('net/minecraft/client/Minecraft', 'theWorld', False),
+            ('net/minecraft/client/Minecraft', 'thePlayer', False),
+            ('net/minecraft/client/Minecraft', 'currentScreen', False),
+            ('net/minecraft/client/Minecraft', 'leftClickCounter', False),
+            ('net/minecraft/client/Minecraft', 'debugFPS', True),
+            ('net/minecraft/entity/EntityLivingBase', 'jumpTicks', False),
+            ('net/minecraft/entity/player/EntityPlayer', 'itemInUse', False),
+        ]
+        field_candidates = identificar.field_candidates_from_tiny(
+            classes, report.get('identification', {}), args.fields_tiny, requested)
+        selected = {item['target_owner'] for item in field_candidates if item.get('target_owner')}
+        evidence_classes = {}
+        with zipfile.ZipFile(path) as archive:
+            for name in selected:
+                try:
+                    info=archive.getinfo(name + '.class')
+                    if info.file_size>16*1024*1024: raise ValueError('classe excede 16 MiB')
+                    evidence_classes[name]=parse(archive.read(info),capture_evidence=True)
+                except (KeyError, ValueError, IndexError, struct.error):
+                    continue
+        report['field_candidates'] = identificar.add_field_flow_hints(field_candidates,evidence_classes)
+    state=pathlib.Path(__file__).resolve().parent/'estado'/'ultima-versao.json' 
     reference=args.reference or (state if state.is_file() else None)
     if reference:
         if reference.suffix.lower()=='.json':
@@ -280,6 +325,13 @@ def main():
                 f.write(item['named']+' -> '+item['target_class']+' [métodos únicos: '+str(item['matching_unique_methods'])+']\n')
                 for method in item['methods']:f.write('  '+method['named']+' -> '+method['target']+' '+method['target_descriptor']+'\n')
             f.write('\n')
+        if 'field_candidates' in report:
+            f.write('CANDIDATOS DE CAMPOS BOULL — EXIGEM VALIDAÇÃO EM EXECUÇÃO\n')
+            for item in report['field_candidates']:
+                f.write('  ' + item['owner'] + '.' + item['name'] + ' -> ' + str(item['target_owner']) +
+                        ' ' + str(item['target_descriptor']) + ': ' + ', '.join(item['candidates']) +
+                        ' [' + item['reason'] + ']\n')
+            f.write('\n')
         f.write('PISTAS PARA NOMES DE JOGADORES E TIMES — NÃO SÃO MAPPINGS CONFIRMADOS\n')
         for candidate in report['semantic_candidates']['player_names_and_teams']:
             f.write('  '+candidate['class']+' [pontuação '+str(candidate['score'])+']\n')
@@ -302,7 +354,7 @@ def main():
                     f.write(item['reference']+' -> '+', '.join(x['class']+' ('+str(x['score'])+')' for x in item['candidates'])+' [revisão necessária]\n')
                 else: f.write(item['reference']+' -> não identificado\n')
     print('Inventário TXT:',listing.resolve())
-    if not errors:
+    if not errors and not args.no_state_update:
         state.parent.mkdir(parents=True,exist_ok=True)
         temporary=state.with_suffix('.tmp')
         temporary.write_text(json.dumps({'format':'mappercb-snapshot-1','input':str(path.resolve()),'input_sha256':report['input_sha256'],'classes':report['classes'],'identification':identificar.merge_snapshot_identifications(report.get('identification'),report.get('previous_identification'))},ensure_ascii=False),encoding='utf-8')

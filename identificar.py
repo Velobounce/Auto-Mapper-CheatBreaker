@@ -155,3 +155,105 @@ def merge_snapshot_identifications(current, previous):
         if name in by_name or target in by_target:continue
         merged.append(item);by_name[name]=target;by_target[target]=name
     return {'classes':merged}
+
+
+def field_candidates_from_tiny(classes, identification, tiny_path, requested):
+    """Report descriptor-compatible fields from built-in or Tiny schemas."""
+    named_to_target = {item['named']: item['target_class'] for item in identification.get('classes', [])}
+    builtins = {
+        ('net/minecraft/client/Minecraft','theMinecraft'): 'Lnet/minecraft/client/Minecraft;',
+        ('net/minecraft/client/Minecraft','theWorld'): 'Lnet/minecraft/client/multiplayer/WorldClient;',
+        ('net/minecraft/client/Minecraft','thePlayer'): 'Lnet/minecraft/client/entity/EntityPlayerSP;',
+        ('net/minecraft/client/Minecraft','currentScreen'): 'Lnet/minecraft/client/gui/GuiScreen;',
+        ('net/minecraft/client/Minecraft','leftClickCounter'): 'I',
+        ('net/minecraft/client/Minecraft','debugFPS'): 'I',
+        ('net/minecraft/entity/EntityLivingBase','jumpTicks'): 'I',
+        ('net/minecraft/entity/player/EntityPlayer','itemInUse'): 'Lnet/minecraft/item/ItemStack;',
+    }
+    definitions = {key:[value] for key,value in builtins.items()} if tiny_path is None else {}
+    requested_keys = {(owner, name) for owner, name, _ in requested}
+    owner = None
+    if tiny_path is not None:
+        with tiny_path.open(encoding='utf-8-sig') as source:
+            header = source.readline().rstrip('\r\n').split('\t')
+            if header[:5] != ['tiny', '2', '0', 'mcp', 'cheatbreaker']:
+                raise ValueError('Tiny esperado: versão 2, namespaces mcp e cheatbreaker')
+            for line in source:
+                parts = line.rstrip('\r\n').split('\t')
+                if len(parts) >= 3 and parts[0] == 'c':
+                    owner = parts[1]
+                elif len(parts) >= 5 and parts[0] == '' and parts[1] == 'f' and owner:
+                    key = (owner, parts[3])
+                    if key in requested_keys:
+                        definitions.setdefault(key, []).append(parts[2])
+
+    output = []
+    for owner, name, expect_static in requested:
+        matches = definitions.get((owner, name), [])
+        item = {'owner': owner, 'name': name, 'target_owner': named_to_target.get(owner),
+                'target_descriptor': None, 'candidates': [], 'status': 'review'}
+        if len(matches) != 1:
+            item['reason'] = 'definição ausente ou duplicada no esquema'
+            output.append(item)
+            continue
+        missing = []
+        def remap(match):
+            named = match.group(1)
+            if named.startswith(('java/', 'javax/', 'org/', 'io/', 'com/')):
+                return match.group(0)
+            target = named_to_target.get(named)
+            if target is None:
+                missing.append(named)
+                return match.group(0)
+            return 'L' + target + ';'
+        item['target_descriptor'] = re.sub(r'L([^;]+);', remap, matches[0])
+        if not item['target_owner'] or item['target_owner'] not in classes or missing:
+            item['reason'] = 'classe ou descritor sem identificação forte'
+            item['missing_classes'] = missing
+        else:
+            item['candidates'] = sorted(f['name'] for f in classes[item['target_owner']].get('fields', [])
+                if f['descriptor'] == item['target_descriptor'] and bool(f.get('access', 0) & 8) == expect_static)
+            item['reason'] = ('um candidato compatível; validar em execução' if len(item['candidates']) == 1
+                              else 'nenhum candidato compatível' if not item['candidates']
+                              else 'vários candidatos compatíveis; não escolher automaticamente')
+        output.append(item)
+    return output
+
+
+def add_field_flow_hints(items, evidence_classes):
+    """Add conservative behavioral hints. A hint is never a confirmed mapping."""
+    for item in items:
+        item['flow_candidates'] = []
+        target = item.get('target_owner')
+        cls = evidence_classes.get(target, {})
+        for candidate in item.get('candidates', []):
+            facts = set()
+            for method in cls.get('methods', []):
+                instructions = method.get('instructions', [])
+                method_facts = set()
+                for i, inst in enumerate(instructions):
+                    if inst.get('owner') != target or inst.get('field') != candidate:
+                        continue
+                    if inst['op'] in (179,181) and i:
+                        value = instructions[i-1].get('value')
+                        if value in (0,10,10000): method_facts.add('write_' + str(value))
+                        if inst['op']==179 and instructions[i-1].get('op')==180:
+                            method_facts.add('static_from_instance')
+                    if inst['op']==180 and i+7<len(instructions):
+                        look = instructions[i:i+8]
+                        if ([x['op'] for x in look] == [180,158,42,89,180,4,100,181]
+                            and all(look[n].get('field')==candidate and look[n].get('owner')==target for n in (0,4,7))):
+                            method_facts.add('guarded_decrement')
+                facts.update(method_facts)
+                if {'guarded_decrement','write_10','write_0'} <= method_facts:
+                    facts.add('jump_same_method')
+            name = item.get('name')
+            if name=='leftClickCounter' and {'guarded_decrement','write_10','write_10000'} <= facts:
+                item['flow_candidates'].append(candidate)
+            elif name=='jumpTicks' and 'jump_same_method' in facts:
+                item['flow_candidates'].append(candidate)
+            elif name=='debugFPS' and len(item.get('candidates', []))==1 and 'static_from_instance' in facts:
+                item['flow_candidates'].append(candidate)
+        if item['flow_candidates']:
+            item['reason'] += '; indícios de fluxo para: ' + ', '.join(item['flow_candidates'])
+    return items

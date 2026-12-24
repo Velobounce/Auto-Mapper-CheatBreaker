@@ -1,6 +1,7 @@
 import pathlib
 import sys
 import unittest
+import tempfile
 
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]))
 import identificar
@@ -70,5 +71,61 @@ class IdentificationTest(unittest.TestCase):
         previous={'classes':[{'named':'A','target_class':'y'},{'named':'B','target_class':'x'},{'named':'C','target_class':'z'}]}
         merged=identificar.merge_snapshot_identifications(current,previous)
         self.assertEqual([(x['named'],x['target_class']) for x in merged['classes']],[('A','x'),('C','z')])
+
+    def test_field_candidates_require_unique_mapped_descriptors_and_remain_review(self):
+        snapshot = {'X': {'fields': [
+            {'name':'one','descriptor':'LY;','access':0},
+            {'name':'a','descriptor':'I','access':0},
+            {'name':'b','descriptor':'I','access':0},
+            {'name':'static','descriptor':'I','access':8},
+        ]}}
+        identification = {'classes':[{'named':'example/Owner','target_class':'X'},
+                                      {'named':'example/Player','target_class':'Y'}]}
+        requested = [('example/Owner','player',False),('example/Owner','delay',False),
+                     ('example/Owner','singleton',True),('example/Owner','unknown',False)]
+        with tempfile.TemporaryDirectory() as temp:
+            tiny = pathlib.Path(temp)/'fields.tiny'
+            tiny.write_text('tiny\t2\t0\tmcp\tcheatbreaker\n'
+                            'c\texample/Owner\tOld\n'
+                            '\tf\tLexample/Player;\tplayer\toldPlayer\n'
+                            '\tf\tI\tdelay\toldDelay\n'
+                            '\tf\tI\tsingleton\toldStatic\n'
+                            '\tf\tLexample/Missing;\tunknown\toldUnknown\n',encoding='utf8')
+            result = identificar.field_candidates_from_tiny(snapshot, identification, tiny, requested)
+        self.assertEqual(result[0]['candidates'], ['one'])
+        self.assertEqual(result[0]['status'], 'review')
+        self.assertEqual(result[1]['candidates'], ['a','b'])
+        self.assertEqual(result[2]['candidates'], ['static'])
+        self.assertEqual(result[3]['candidates'], [])
+        self.assertEqual(result[3]['missing_classes'], ['example/Missing'])
+
+    def test_flow_hints_require_all_signals_and_do_not_promote(self):
+        owner='A'; name='delay'
+        field=lambda op: {'op':op,'owner':owner,'field':name}
+        dec=[field(180),{'op':158},{'op':42},{'op':89},field(180),{'op':4,'value':1},{'op':100},field(181)]
+        write10=[{'op':16,'value':10},field(181)]
+        write10000=[{'op':17,'value':10000},field(181)]
+        item={'name':'leftClickCounter','target_owner':owner,'candidates':[name,'other'],'reason':'ambíguo','status':'review'}
+        evidence={owner:{'methods':[{'instructions':dec},{'instructions':write10},{'instructions':write10000}]}}
+        out=identificar.add_field_flow_hints([item],evidence)[0]
+        self.assertEqual(out['flow_candidates'],[name])
+        self.assertEqual(out['status'],'review')
+        incomplete={owner:{'methods':[{'instructions':dec},{'instructions':write10}]}}
+        self.assertEqual(identificar.add_field_flow_hints([dict(item)],incomplete)[0]['flow_candidates'],[])
+
+    def test_instruction_evidence_captures_field_and_signed_constant(self):
+        cp=[None,(1,'A'),(7,1),(1,'f'),(1,'I'),(12,3,4),(9,2,5)]
+        evidence=[]
+        mappercb.instruction_fingerprint(bytes([42,16,10,181,0,6,177]),cp,evidence=evidence)
+        self.assertEqual(evidence[1]['value'],10)
+        self.assertEqual((evidence[2]['owner'],evidence[2]['field'],evidence[2]['descriptor']),('A','f','I'))
+
+    def test_builtin_field_schema_without_external_tiny(self):
+        identified={'classes':[{'named':'net/minecraft/client/Minecraft','target_class':'A'}]}
+        classes={'A':{'fields':[{'name':'value','descriptor':'I','access':8}]}}
+        result=identificar.field_candidates_from_tiny(classes,identified,None,
+            [('net/minecraft/client/Minecraft','debugFPS',True)])
+        self.assertEqual(result[0]['candidates'],['value'])
+        self.assertEqual(result[0]['status'],'review')
 
 if __name__=='__main__':unittest.main()
